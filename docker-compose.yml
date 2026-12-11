@@ -1,0 +1,66 @@
+x-app: &app
+  build: .
+  image: hotel-orchestrator
+  restart: unless-stopped
+  # A real init process as PID 1, so stop signals are delivered correctly.
+  init: true
+
+x-env: &env
+  REDIS_URL: redis://redis:6379
+  TEMPORAL_ADDRESS: temporal:7233
+  SUPPLIER_A_URL: http://api:3000/supplierA/hotels
+  SUPPLIER_B_URL: http://api:3000/supplierB/hotels
+
+services:
+  api:
+    <<: *app
+    environment:
+      <<: *env
+      # On for local testing with Postman. Set to false on any public server.
+      ENABLE_MOCK_CONTROLS: ${ENABLE_MOCK_CONTROLS:-true}
+    ports:
+      - '${API_PORT:-3000}:3000'
+    healthcheck:
+      test: ['CMD', 'node', '-e', "fetch('http://localhost:3000/health/live').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    depends_on:
+      redis: { condition: service_healthy }
+      temporal: { condition: service_healthy }
+
+  worker:
+    <<: *app
+    command: ['node', 'dist/worker.js']
+    environment: *env
+    depends_on:
+      api: { condition: service_healthy }
+
+  temporal:
+    # Dev server: one small container with a web UI. It keeps history in memory,
+    # so it is for local use and demos, not production.
+    image: temporalio/temporal:1.10.2
+    command: ['server', 'start-dev', '--ip', '0.0.0.0']
+    restart: unless-stopped
+    # Bound to 127.0.0.1: Temporal and Redis have no auth here and must never be public.
+    ports:
+      - '127.0.0.1:8233:8233' # web UI
+      - '127.0.0.1:7233:7233' # gRPC, for running the app outside Docker
+    healthcheck:
+      test: ['CMD', 'temporal', 'operator', 'cluster', 'health', '--address', 'localhost:7233']
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  redis:
+    image: redis:7-alpine
+    # No persistence: every search rebuilds the data.
+    command: ['redis-server', '--save', '', '--appendonly', 'no']
+    restart: unless-stopped
+    ports:
+      - '127.0.0.1:6379:6379'
+    healthcheck:
+      test: ['CMD', 'redis-cli', 'ping']
+      interval: 5s
+      timeout: 3s
+      retries: 10

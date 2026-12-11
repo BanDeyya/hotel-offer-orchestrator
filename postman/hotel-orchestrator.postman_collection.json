@@ -1,0 +1,348 @@
+{
+  "info": {
+    "name": "Hotel Offer Orchestrator",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
+    "description": "Run top to bottom. The outage folder needs ENABLE_MOCK_CONTROLS=true and restores both suppliers at the end."
+  },
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://localhost:3000"
+    }
+  ],
+  "item": [
+    {
+      "name": "Search",
+      "item": [
+        {
+          "name": "Delhi: overlapping hotels",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/hotels?city=delhi"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 200', () => pm.response.to.have.status(200));",
+                  "const list = pm.response.json();",
+                  "const by = Object.fromEntries(list.map(h => [h.name.toLowerCase().replace(/\\s+/g,' '), h]));",
+                  "pm.test('one row per hotel', () => { pm.expect(list.length).to.eql(6); pm.expect(Object.keys(by).length).to.eql(6); });",
+                  "pm.test('cheaper supplier wins', () => { pm.expect(by['holtin']).to.include({price: 5340, supplier: 'Supplier B'}); pm.expect(by['radison']).to.include({price: 5900, supplier: 'Supplier A'}); });",
+                  "pm.test('tie goes to higher commission', () => pm.expect(by['lemon tree'].supplier).to.eql('Supplier B'));",
+                  "pm.test('not degraded', () => pm.response.to.not.have.header('X-Degraded-Suppliers'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Delhi: price range 5000-6000",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/hotels?city=delhi&minPrice=5000&maxPrice=6000"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 200', () => pm.response.to.have.status(200));",
+                  "pm.test('only in range, cheapest first', () => pm.expect(pm.response.json().map(h => h.name)).to.eql(['Holtin','Radison']));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "City with no results",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/hotels?city=atlantis"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 200', () => pm.response.to.have.status(200));",
+                  "pm.test('empty array', () => pm.expect(pm.response.json()).to.eql([]));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Missing city",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/hotels"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 400', () => pm.response.to.have.status(400));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "minPrice above maxPrice",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/hotels?city=delhi&minPrice=9000&maxPrice=100"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 400', () => pm.response.to.have.status(400));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Price not a number",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/hotels?city=delhi&minPrice=cheap"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 400', () => pm.response.to.have.status(400));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Health: all up",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/health"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 200', () => pm.response.to.have.status(200));",
+                  "pm.test('ok', () => pm.expect(pm.response.json().status).to.eql('ok'));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Supplier outage (simulated)",
+      "item": [
+        {
+          "name": "supplierA down",
+          "request": {
+            "method": "PUT",
+            "url": "{{baseUrl}}/mock/suppliers/supplierA",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"down\": true}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 200', () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "One supplier down: still answers",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/hotels?city=delhi"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 200', () => pm.response.to.have.status(200));",
+                  "pm.test('flagged as partial', () => pm.response.to.have.header('X-Degraded-Suppliers', 'Supplier A'));",
+                  "pm.test('only Supplier B', () => pm.expect(pm.response.json().every(h => h.supplier === 'Supplier B')).to.be.true);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Health: degraded",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/health"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 200', () => pm.response.to.have.status(200));",
+                  "pm.test('A down', () => { const b = pm.response.json(); pm.expect(b.status).to.eql('degraded'); pm.expect(b.suppliers['Supplier A']).to.eql('down'); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "supplierB down",
+          "request": {
+            "method": "PUT",
+            "url": "{{baseUrl}}/mock/suppliers/supplierB",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"down\": true}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 200', () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Both suppliers down",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/hotels?city=delhi"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 503', () => pm.response.to.have.status(503));",
+                  "pm.test('code', () => pm.expect(pm.response.json().error.code).to.eql('SUPPLIERS_UNAVAILABLE'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Health: down",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/health"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 503', () => pm.response.to.have.status(503));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "supplierA up",
+          "request": {
+            "method": "PUT",
+            "url": "{{baseUrl}}/mock/suppliers/supplierA",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"down\": false}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 200', () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "supplierB up",
+          "request": {
+            "method": "PUT",
+            "url": "{{baseUrl}}/mock/suppliers/supplierB",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"down\": false}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 200', () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
